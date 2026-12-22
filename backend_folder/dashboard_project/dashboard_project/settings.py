@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 from dotenv import load_dotenv
 load_dotenv()
+from django.core.exceptions import ImproperlyConfigured
 from pathlib import Path
 from datetime import timedelta
 import os
@@ -22,13 +23,17 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-zt54enx_@wb0*&j35$b4sk6n%p#pplaxqj7k!7=l-8+taq)nkd"
+# This key also signs the login tokens, so anyone who has it can sign in as any
+# user. It must stay out of the repo.
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
+if not SECRET_KEY:
+    raise ImproperlyConfigured("Set DJANGO_SECRET_KEY in .env. See .env.example.")
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Off unless .env turns it on, so a deployed copy never shows error details.
+DEBUG = os.environ.get("DJANGO_DEBUG", "").lower() == "true"
 
-ALLOWED_HOSTS = []
+# Comma-separated. With DEBUG on, Django allows localhost without this.
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()]
 
 # --- Custom user model (see accounts/models.py) ---
 # Must be set before the first migration touching auth is run.
@@ -168,4 +173,7 @@ SIMPLE_JWT = {
 
 # --- Rate limiting (see common/ratelimit.py) ---
 RATE_LIMIT_ANONYMOUS_PER_HOUR = 10
+# The device id comes from the client, so it can be faked. This second limit
+# counts by network address. It's higher because people can share one.
+RATE_LIMIT_ANONYMOUS_PER_IP_PER_HOUR = 30
 RATE_LIMIT_AUTHENTICATED_PER_HOUR = 60

@@ -14,7 +14,7 @@ export interface ProfileData {
 export interface AnalysisResult {
   type: "summary" | "match";
   content: string;
-  score?: number; // best-effort, parsed from the AI's prose — see backend.ts
+  score?: number; // job matches only, 0 to 100
 }
 
 // The single source of truth for what the popup is currently doing.

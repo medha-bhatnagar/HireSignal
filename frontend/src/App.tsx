@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AnalysisResult, ProfileData, Status, View } from "./types";
-import { isOnGitHubProfile, getUsernameFromTab, analyzeProfile, matchJob, parseScoreFromText } from "./lib/backend";
+import { isOnGitHubProfile, getUsernameFromTab, analyzeProfile, matchJob } from "./lib/backend";
 import { getAuthState, signInWithGithub, signOut, type AuthState } from "./lib/auth";
 import { exportResultToPdf } from "./lib/pdf";
 import { Home } from "./components/Home";
@@ -75,8 +75,8 @@ export default function App() {
     setStatus("loading");
     try {
       if (!username) throw new Error("Couldn't read the username from this tab.");
-      const content = await matchJob(username, jobDescription);
-      setResult({ type: "match", content, score: parseScoreFromText(content) });
+      const { explanation, score } = await matchJob(username, jobDescription);
+      setResult({ type: "match", content: explanation, score });
       setStatus("success");
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Something went wrong.");

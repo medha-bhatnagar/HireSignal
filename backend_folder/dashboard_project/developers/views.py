@@ -1,3 +1,8 @@
+import logging
+from functools import wraps
+
+import groq
+import httpx
 from django.http import JsonResponse
 from asgiref.sync import sync_to_async
 from .models import Profile, MetricData, FileData
@@ -46,6 +51,30 @@ from .analytics import(
 )
 
 
+logger = logging.getLogger(__name__)
+MAX_JOB_DESCRIPTION_CHARS = 10_000
+
+
+def friendly_errors(view_func):
+    """Turns GitHub and AI failures into clear messages instead of a 500 page."""
+    @wraps(view_func)
+    async def wrapper(request, *args, **kwargs):
+        try:
+            return await view_func(request, *args, **kwargs)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                return JsonResponse({"error": "GitHub has no profile with that name."}, status=404)
+            logger.warning("GitHub returned %s", error.response.status_code)
+        except httpx.HTTPError as error:
+            logger.warning("Couldn't reach GitHub: %s", type(error).__name__)
+        except (groq.APIError, ValueError) as error:
+            logger.warning("AI request failed: %s", type(error).__name__)
+            return JsonResponse({"error": "The AI couldn't finish that. Try again in a minute."}, status=502)
+        return JsonResponse({"error": "GitHub isn't answering right now. Try again in a few minutes."}, status=502)
+
+    return wrapper
+
+
 async def build_profile_data(username, token=None):
     # token: the requesting user's personal GitHub access token, if they're
     # logged in (set by clients.decorators.optional_jwt as
@@ -75,10 +104,11 @@ async def build_profile_data(username, token=None):
 
 @optional_jwt
 @rate_limited
+@friendly_errors
 async def analyze_profile(request, username):
 
     existing_profile = await sync_to_async(
-        Profile.objects.filter(username=username).first
+        Profile.objects.filter(username__iexact=username).first
     )()
 
     if existing_profile and existing_profile.ai_summary:
@@ -133,6 +163,7 @@ async def analyze_profile(request, username):
 @csrf_exempt
 @optional_jwt
 @rate_limited
+@friendly_errors
 async def match_job(request, username):
 
     if request.method != "POST":
@@ -149,22 +180,33 @@ async def match_job(request, username):
             status=400
         )
 
-    job_requirements = body.get("requirements", "")
-    if not job_requirements:
+    job_requirements = body.get("requirements") if isinstance(body, dict) else None
+    if not isinstance(job_requirements, str) or not job_requirements.strip():
         return JsonResponse(
             {"error": "Job requirements required"},
             status=400
         )
 
-    job_hash = make_cache_key(username, job_requirements)
+    job_requirements = job_requirements.strip()
+    if len(job_requirements) > MAX_JOB_DESCRIPTION_CHARS:
+        return JsonResponse(
+            {"error": f"Keep the job description under {MAX_JOB_DESCRIPTION_CHARS:,} characters."},
+            status=400
+        )
 
-    # Get GitHub profile data (uses the caller's personal token if logged in)
-    profile_data = await build_profile_data(username, token=request.github_token)
+    # GitHub usernames ignore case, so "Medha" and "medha" share one result.
+    username = username.lower()
+    # "v2" keeps results saved in the old text-only format from being reused.
+    job_hash = make_cache_key("v2", username, job_requirements)
 
-    # Hot cache (TTL'd, see cache/utils.py): avoids re-spending LLM tokens
+    # Hot cache (TTL'd, see cache/utils.py): avoids repeating the GitHub calls
+    # and re-spending LLM tokens
     # for an identical username+job-description pair within the TTL window,
     # regardless of which user (or an anonymous caller) asks for it.
     async def compute_match():
+        # Inside this function so a cached result skips GitHub too. Uses the
+        # caller's personal token if they're signed in.
+        profile_data = await build_profile_data(username, token=request.github_token)
         return await generate_job_match(profile_data, job_requirements)
 
     match = await get_or_set(f"job_match:{job_hash}", compute_match)
@@ -177,7 +219,7 @@ async def match_job(request, username):
         job_description_hash=job_hash,
         defaults={
             "job_description_text": job_requirements,
-            "match_result_text": match,
+            "match_result_text": json.dumps(match),
         },
     )
 
@@ -191,7 +233,6 @@ async def match_job(request, username):
 
     return JsonResponse({
         "username": username,
-        "job_match": match
+        "job_match": match["explanation"],
+        "score": match["score"],
     })
-    #get devs github data, send both dev data+job requirements 
-    #to groq, return AI match

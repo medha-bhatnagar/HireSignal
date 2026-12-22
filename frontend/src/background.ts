@@ -32,11 +32,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 async function signInWithGithub(): Promise<{ username: string }> {
   const redirectUri = chrome.identity.getRedirectURL();
+  // GitHub sends this back unchanged. If it doesn't match, the reply isn't for
+  // the sign-in we started.
+  const state = crypto.randomUUID();
   const authUrl =
     `https://github.com/login/oauth/authorize` +
     `?client_id=${GITHUB_CLIENT_ID}` +
     `&scope=read:user` +
-    `&redirect_uri=${encodeURIComponent(redirectUri)}`;
+    `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+    `&state=${state}`;
 
   const redirectUrl = await chrome.identity.launchWebAuthFlow({
     url: authUrl,
@@ -44,7 +48,9 @@ async function signInWithGithub(): Promise<{ username: string }> {
   });
   if (!redirectUrl) throw new Error("GitHub sign-in was cancelled.");
 
-  const code = new URL(redirectUrl).searchParams.get("code");
+  const reply = new URL(redirectUrl).searchParams;
+  if (reply.get("state") !== state) throw new Error("GitHub sign-in didn't match. Try again.");
+  const code = reply.get("code");
   if (!code) throw new Error("GitHub did not return an authorization code.");
 
   const res = await fetch(`${BACKEND_URL}/auth/github/callback/`, {

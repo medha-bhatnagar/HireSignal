@@ -10,8 +10,8 @@ doesn't matter much for protecting an LLM budget from casual abuse.
 
 Two tiers:
   - Anonymous requests are keyed by a device id the extension generates on
-    install (falls back to IP if the extension didn't send one), limited by
-    RATE_LIMIT_ANONYMOUS_PER_HOUR.
+    install, limited by RATE_LIMIT_ANONYMOUS_PER_HOUR. They're also counted by
+    IP address, because a caller can send a new device id every time.
   - Authenticated requests are keyed by user id, limited by
     RATE_LIMIT_AUTHENTICATED_PER_HOUR (higher, since logged-in users are
     using their own personal GitHub token/rate limit anyway -- see
@@ -32,46 +32,53 @@ def _current_window_start():
     return now.replace(minute=0, second=0, microsecond=0)
 
 
-def _rate_limit_key(request):
+def _limits_for(request):
     """
-    Returns (key, limit) for this request. request.user is set by the
-    optional_jwt decorator in clients/decorators.py -- it runs BEFORE this,
-    so by the time we get here we already know if this is an authenticated
-    or anonymous caller.
+    Returns every (key, limit) this request must stay under. request.user is
+    set by the optional_jwt decorator in clients/decorators.py, which runs
+    first.
     """
     user = getattr(request, "user", None)
     if user is not None and getattr(user, "is_authenticated", False):
-        return f"user:{user.id}", settings.RATE_LIMIT_AUTHENTICATED_PER_HOUR
+        return [(f"user:{user.id}", settings.RATE_LIMIT_AUTHENTICATED_PER_HOUR)]
 
-    device_id = request.headers.get("X-Device-Id")
-    identity = device_id or request.META.get("REMOTE_ADDR", "unknown")
-    return f"anon:{identity}", settings.RATE_LIMIT_ANONYMOUS_PER_HOUR
+    # Behind a proxy, REMOTE_ADDR is the proxy's address. Set that up before
+    # deploying, or every anonymous caller will share one limit.
+    limits = [
+        (f"ip:{request.META.get('REMOTE_ADDR', 'unknown')}", settings.RATE_LIMIT_ANONYMOUS_PER_IP_PER_HOUR)
+    ]
+    device_id = request.headers.get("X-Device-Id", "")[:64]
+    if device_id:
+        limits.append((f"anon:{device_id}", settings.RATE_LIMIT_ANONYMOUS_PER_HOUR))
+    return limits
 
 
 def check_and_increment(request):
     """
-    Atomically checks the current window's count against the limit and, if
-    under it, increments it. Returns (allowed: bool, retry_after_seconds).
+    Counts the request only if it's under every limit. Returns
+    (allowed: bool, retry_after_seconds).
 
     The transaction + select_for_update prevents two near-simultaneous
     requests from both reading "9 out of 10" and both being allowed through,
-    which a naive read-then-write would permit.
+    which a naive read-then-write would permit. (SQLite ignores row locks, so
+    this only fully applies on a database like Postgres.)
     """
-    key, limit = _rate_limit_key(request)
     window_start = _current_window_start()
 
     with transaction.atomic():
-        entry, _ = RateLimitEntry.objects.select_for_update().get_or_create(
-            key=key, window_start=window_start, defaults={"request_count": 0}
-        )
-        if entry.request_count >= limit:
-            retry_after = int(
-                ((window_start + timedelta(hours=1)) - timezone.now()).total_seconds()
+        entries = []
+        for key, limit in _limits_for(request):
+            entry, _ = RateLimitEntry.objects.select_for_update().get_or_create(
+                key=key, window_start=window_start, defaults={"request_count": 0}
             )
-            return False, max(retry_after, 1)
+            if entry.request_count >= limit:
+                window_end = window_start + timedelta(hours=1)
+                return False, max(int((window_end - timezone.now()).total_seconds()), 1)
+            entries.append(entry)
 
-        entry.request_count += 1
-        entry.save(update_fields=["request_count"])
+        for entry in entries:
+            entry.request_count += 1
+            entry.save(update_fields=["request_count"])
         return True, 0
 
 

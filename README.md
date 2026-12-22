@@ -2,6 +2,8 @@
 
 https://github.com/user-attachments/assets/136c03d0-3263-45e3-bee7-51ed94b54e34
 
+https://github.com/user-attachments/assets/de3c571d-7eb1-4fbe-8f82-93454b59cdca
+
 # HireSignal
 
 A Chrome extension that generates an AI summary of any GitHub profile and scores how well that
@@ -32,7 +34,8 @@ a production system around an AI feature actually needs:
   Django backend, with a background service worker handling the OAuth popup so it survives Chrome
   tearing down the extension popup mid-flow.
 - **Two-tier rate limiting** — a lower limit for anonymous users, a higher one for signed-in users,
-  enforced with database-backed fixed-window counters.
+  enforced with database-backed fixed-window counters. Anonymous requests are also counted by IP
+  address, because a device ID can be faked.
 - **Caching** — profile analyses and job-match results are cached (Django's cache framework,
   database-backed), so repeat lookups of the same profile or job description cost zero additional
   LLM tokens or GitHub API calls.
@@ -67,7 +70,7 @@ GitHub API (per-user or shared token) + Groq (LLM inference)
 
 - **Frontend**: React, TypeScript, Vite, Chrome Extension Manifest V3
 - **Backend**: Django, Django REST Framework, `djangorestframework-simplejwt`
-- **Database**: SQLite (dev) — Postgres migration in progress for production use
+- **Database**: SQLite for local development
 - **AI**: Groq (`openai/gpt-oss-120b`)
 - **Security**: Fernet field-level encryption for stored GitHub tokens
 
@@ -77,18 +80,19 @@ You'll need your own API keys — none are distributed with this repo (see `.env
 
 **Backend:**
 ```bash
-cd backend/dashboard_project
+cd backend_folder/dashboard_project
 python3 -m venv venv
-source venv/bin/acti
-
-https://github.com/user-attachments/assets/de3c571d-7eb1-4fbe-8f82-93454b59cdca
-
-vate
+source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # fill in GITHUB_TOKEN, GROQ_API_KEY, GITHUB_CLIENT_ID/SECRET, FIELD_ENCRYPTION_KEY
+cp .env.example .env   # then fill in each value
 python manage.py migrate
 python manage.py createcachetable
 python manage.py runserver
+```
+
+Run the tests, which use stand-ins for GitHub and Groq:
+```bash
+python manage.py test
 ```
 
 **Frontend:**
@@ -109,4 +113,7 @@ URL `https://<your-extension-id>.chromiumapp.org/`.
   migration is planned before any real deployment.
 - Sign-out clears local credentials but doesn't yet revoke the JWT server-side (no token
   blacklist implemented yet).
+- Saved profile summaries don't expire, so they can go out of date.
+- The match score is the AI's estimate. It hasn't been tested for accuracy, so treat it as a starting
+  point and not a hiring decision.
 - Not deployed publicly — see the demo above, or run it locally with your own API keys.
