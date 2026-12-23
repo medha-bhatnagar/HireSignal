@@ -1,49 +1,68 @@
+import { exportMatch } from "../lib/pdf";
+import type { MatchResult, Request } from "../types";
+import { RequestView, Skills } from "./Panel";
+
+const MAX_LENGTH = 10_000; // the backend refuses anything longer
+
 interface JobMatchProps {
   username: string;
   jobDescription: string;
-  onChangeJobDescription: (value: string) => void;
-  onBack: () => void;
-  onAnalyze: () => void;
+  request?: Request<MatchResult>;
+  onChangeJob: (text: string) => void;
+  onRun: () => void;
+  onEdit: () => void;
 }
 
-export function JobMatch({
-  username,
-  jobDescription,
-  onChangeJobDescription,
-  onBack,
-  onAnalyze,
-}: JobMatchProps) {
-  const isEmpty = jobDescription.trim().length === 0;
-
-  return (
-    <div>
-      <div className="header">
-        <button className="back-button" onClick={onBack} aria-label="Back">
-          ←
+export function JobMatch({ username, jobDescription, request, onChangeJob, onRun, onEdit }: JobMatchProps) {
+  if (!request) {
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onRun();
+        }}
+      >
+        <label htmlFor="job">Job description</label>
+        <textarea
+          id="job"
+          required
+          maxLength={MAX_LENGTH}
+          placeholder="Paste the skills, level and technologies the job asks for"
+          value={jobDescription}
+          onChange={(event) => onChangeJob(event.target.value)}
+        />
+        <button className="action primary" disabled={!jobDescription.trim()}>
+          Compare with {username}
         </button>
-        <div className="title" style={{ fontSize: 16 }}>
-          Job match
-        </div>
-      </div>
-      <div className="subtitle" style={{ marginBottom: 8 }}>
-        {username}'s GitHub profile
-      </div>
-
-      <textarea
-        className="job-input"
-        placeholder="Paste the job description here — required skills, seniority level, tech stack..."
-        value={jobDescription}
-        onChange={(e) => onChangeJobDescription(e.target.value)}
-      />
-      {isEmpty && (
-        <div style={{ fontSize: 12, color: "var(--accent)", marginTop: -8, marginBottom: 12 }}>
-          Paste a job description before analyzing.
-        </div>
+      </form>
+    );
+  }
+  return (
+    <RequestView request={request} loading="Comparing with the job description" onRetry={onRun}>
+      {(result) => (
+        <>
+          <section className="card">
+            <h2>AI match estimate</h2>
+            <p className="score">
+              <strong>{result.score}</strong> out of 100
+            </p>
+            <div className="bar" aria-hidden="true">
+              <div style={{ width: `${result.score}%` }} />
+            </div>
+          </section>
+          <Skills label="Found on the profile" skills={result.found} />
+          <Skills label="Not found on the profile" skills={result.notFound} />
+          <section className="card">
+            <p>{result.explanation}</p>
+          </section>
+          <button className="action" onClick={onEdit}>
+            Change job description
+          </button>
+          <button className="action" onClick={() => exportMatch(result, username)}>
+            Export PDF
+          </button>
+        </>
       )}
-
-      <button className="action primary" onClick={onAnalyze} disabled={isEmpty}>
-        Analyze match
-      </button>
-    </div>
+    </RequestView>
   );
 }

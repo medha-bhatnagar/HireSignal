@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from dotenv import load_dotenv
 load_dotenv()
 from django.core.exceptions import ImproperlyConfigured
+import dj_database_url
 from pathlib import Path
 from datetime import timedelta
 import os
@@ -29,11 +30,34 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
 if not SECRET_KEY:
     raise ImproperlyConfigured("Set DJANGO_SECRET_KEY in .env. See .env.example.")
 
-# Off unless .env turns it on, so a deployed copy never shows error details.
-DEBUG = os.environ.get("DJANGO_DEBUG", "").lower() == "true"
+# Vercel sets this on every deployment.
+ON_VERCEL = bool(os.environ.get("VERCEL"))
 
-# Comma-separated. With DEBUG on, Django allows localhost without this.
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()]
+# Off unless .env turns it on, and always off online, so visitors never see
+# error details.
+DEBUG = os.environ.get("DJANGO_DEBUG", "").lower() == "true" and not ON_VERCEL
+
+# Vercel tells us its own addresses. DJANGO_ALLOWED_HOSTS adds others, separated
+# by commas. With DEBUG on, Django allows localhost without this.
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in [
+        os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", ""),
+        os.environ.get("VERCEL_URL", ""),
+        *os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(","),
+    ]
+    if host.strip()
+]
+
+if ON_VERCEL:
+    # Vercel handles HTTPS and passes the request on with this header.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
+# Where to find the caller's network address. On Vercel, REMOTE_ADDR isn't the
+# visitor, and Vercel sets X-Real-Ip itself, so callers can't fake it.
+CLIENT_IP_META_KEY = "HTTP_X_REAL_IP" if ON_VERCEL else "REMOTE_ADDR"
 
 # --- Custom user model (see accounts/models.py) ---
 # Must be set before the first migration touching auth is run.
@@ -94,12 +118,25 @@ WSGI_APPLICATION = "dashboard_project.wsgi.application"
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+# Postgres when DATABASE_URL is set, otherwise a local SQLite file.
+if os.environ.get("DATABASE_URL"):
+    DATABASES = {"default": dj_database_url.parse(os.environ["DATABASE_URL"])}
+    _db = DATABASES["default"]
+    # Supabase shares connections between requests, which rules out prepared
+    # statements and server-side cursors.
+    _db["DISABLE_SERVER_SIDE_CURSORS"] = True
+    _db.setdefault("OPTIONS", {})["prepare_threshold"] = None
+    if _db["HOST"] not in ("localhost", "127.0.0.1"):
+        _db["OPTIONS"].setdefault("sslmode", "require")
+elif ON_VERCEL:
+    raise ImproperlyConfigured("Set DATABASE_URL in Vercel. Files saved there don't last.")
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
     }
-}
 
 
 # Password validation
@@ -158,6 +195,8 @@ GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
 # stored personal GitHub token (see developers/services.py).
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+
 # --- Field encryption (see common/fields.py) ---
 # Used to encrypt each user's personal GitHub access token at rest.
 # Generate one with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -177,3 +216,10 @@ RATE_LIMIT_ANONYMOUS_PER_HOUR = 10
 # counts by network address. It's higher because people can share one.
 RATE_LIMIT_ANONYMOUS_PER_IP_PER_HOUR = 30
 RATE_LIMIT_AUTHENTICATED_PER_HOUR = 60
+
+# Everyone shares one Groq key. Its free plan stops at 100 requests a day, so
+# stop a little earlier with a clear message.
+DAILY_AI_LIMIT = int(os.environ.get("DAILY_AI_LIMIT") or 90)
+
+# Profiles change, so make a new summary after this long.
+PROFILE_MAX_AGE = timedelta(days=30)

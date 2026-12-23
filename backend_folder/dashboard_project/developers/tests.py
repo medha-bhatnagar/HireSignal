@@ -1,18 +1,25 @@
 """Run with: python manage.py test. GitHub and Groq are replaced, so nothing is sent."""
+import json
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from io import StringIO
+from unittest.mock import AsyncMock, Mock, patch
 
 import groq
 import httpx
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
-from ai.generate import generate_job_match, parse_match
+from ai.generate import generate_job_match, generate_summary, parse_match
 from common.models import RateLimitEntry, SearchHistory
+from common.ratelimit import DailyLimitReached
+from jobs.models import JobMatchResult
+
+from .models import Profile
 
 PROFILE = {
     "profile_image": "",
@@ -23,7 +30,7 @@ PROFILE = {
     "account_age": timezone.now(),
     "tech_stack": ["Python"],
 }
-MATCH = {"score": 80, "explanation": "Knows Python."}
+MATCH = {"score": 80, "explanation": "Knows Python.", "found": ["Python"], "not_found": ["Go"]}
 
 
 def fake(target, **kwargs):
@@ -95,11 +102,41 @@ class ApiTests(TestCase):
 
     def test_repeat_match_skips_both_github_and_the_ai(self):
         first, second = self.ask_match(), self.ask_match("ADA", " Python developer ")
-        self.assertEqual(first.json(), {"username": "ada", "job_match": "Knows Python.", "score": 80})
+        self.assertEqual(first.json(), {"username": "ada", "job_match": "Knows Python.", "score": 80, "found": ["Python"], "not_found": ["Go"]})
         self.assertEqual(second.json(), first.json())
         self.assertEqual((self.github.await_count, self.match.await_count), (1, 1))
 
+    def test_old_summary_is_remade(self):
+        self.analyze()
+        Profile.objects.update(updated_at=timezone.now() - timedelta(days=31))
+        self.analyze()
+        self.assertEqual(self.summary.await_count, 2)
+        self.assertEqual(Profile.objects.count(), 1)
+
+    def test_removed_profile_is_deleted_and_not_analyzed_again(self):
+        self.analyze()
+        self.ask_match()
+        call_command("remove_profile", "ADA", verbosity=0, stdout=StringIO())
+        self.assertFalse(Profile.objects.exists() or JobMatchResult.objects.exists())
+        self.assertEqual([self.analyze().status_code, self.ask_match().status_code], [404, 404])
+        self.assertEqual((self.summary.await_count, self.match.await_count), (1, 1))
+
     # Bad input and outside failures
+
+    def test_shared_daily_limit_gives_a_clear_message(self):
+        self.summary.side_effect = DailyLimitReached
+        reply = self.analyze()
+        self.assertEqual(reply.status_code, 503)
+        self.assertIn("tomorrow", reply.json()["error"])
+
+    @override_settings(CLIENT_IP_META_KEY="HTTP_X_REAL_IP", RATE_LIMIT_ANONYMOUS_PER_IP_PER_HOUR=1)
+    def test_online_visitors_are_counted_separately(self):
+        codes = [self.analyze(**{"X-Real-Ip": ip}).status_code for ip in ("1.1.1.1", "2.2.2.2", "1.1.1.1")]
+        self.assertEqual(codes, [200, 200, 429])
+
+    def test_public_pages_load(self):
+        self.assertContains(self.client.get("/"), "HireSignal")
+        self.assertContains(self.client.get("/privacy/"), "Groq")
 
     def test_bad_job_descriptions_are_refused(self):
         for requirements in ("", "   ", None, 5, "x" * 10_001):
@@ -132,30 +169,46 @@ class EncryptionTests(TestCase):
         self.assertEqual(user.github_access_token, "secret-token")
 
 
-class MatchReplyTests(TestCase):
+GOOD_REPLY = '{"score": 80, "explanation": " Good. ", "found": ["Python", " "], "not_found": []}'
+
+
+class AiReplyTests(TestCase):
+    def setUp(self):
+        self.create = AsyncMock()
+        groq_client = self.enterContext(patch("ai.generate.AsyncGroq"))
+        groq_client.return_value.__aenter__.return_value.chat.completions.create = self.create
+
+    def reply(self, text):
+        return Mock(choices=[Mock(message=Mock(content=text))])
+
     def test_only_well_formed_replies_are_accepted(self):
-        self.assertEqual(parse_match('{"score": 80, "explanation": " Good. "}'), {"score": 80, "explanation": "Good."})
-        for bad in (None, "80%", "[]", '{"score": 80}', '{"score": 101, "explanation": "x"}',
-                    '{"score": "80", "explanation": "x"}', '{"score": true, "explanation": "x"}',
-                    '{"score": 80, "explanation": ""}'):
+        good = {"score": 80, "explanation": "Good.", "found": ["Python"], "not_found": []}
+        self.assertEqual(parse_match(GOOD_REPLY), good)
+        for bad in (
+            {"score": 101}, {"score": "80"}, {"score": True}, {"explanation": ""},
+            {"found": "Python"}, {"found": [1]}, {"not_found": None},
+        ):
+            self.assertIsNone(parse_match(json.dumps({**good, **bad})), bad)
+        for bad in (None, "80%", "[]", '{"score": 80}'):
             self.assertIsNone(parse_match(bad), bad)
 
     async def test_a_malformed_reply_is_tried_once_more(self):
-        def reply(text):
-            completion = AsyncMock()
-            completion.choices = [AsyncMock()]
-            completion.choices[0].message.content = text
-            return completion
-
-        with fake("ai.generate.client.chat.completions.create") as create:
-            create.side_effect = [reply("Sure! 80%"), reply('{"score": 80, "explanation": "Good."}')]
+        request = httpx.Request("POST", "https://api.groq.com")
+        broken = groq.BadRequestError(
+            "json_validate_failed", response=httpx.Response(400, request=request), body=None
+        )
+        for first in (self.reply("Sure! 80%"), broken):
+            self.create.side_effect = [first, self.reply(GOOD_REPLY)]
             self.assertEqual((await generate_job_match({}, "x"))["score"], 80)
-            request = httpx.Request("POST", "https://api.groq.com")
-            broken = groq.BadRequestError(
-                "json_validate_failed", response=httpx.Response(400, request=request), body=None
-            )
-            create.side_effect = [broken, reply('{"score": 70, "explanation": "Fine."}')]
-            self.assertEqual((await generate_job_match({}, "x"))["score"], 70)
-            create.side_effect = [reply("no"), reply("no")]
-            with self.assertRaises(ValueError):
-                await generate_job_match({}, "x")
+        self.create.side_effect = [self.reply("no"), self.reply("no")]
+        with self.assertRaises(ValueError):
+            await generate_job_match({}, "x")
+
+    @override_settings(DAILY_AI_LIMIT=2)
+    async def test_everyone_shares_one_daily_limit(self):
+        self.create.side_effect = lambda **_: self.reply("Experienced.")
+        for _ in range(2):
+            self.assertEqual(await generate_summary({}), "Experienced.")
+        with self.assertRaises(DailyLimitReached):
+            await generate_summary({})
+        self.assertEqual(self.create.await_count, 2)

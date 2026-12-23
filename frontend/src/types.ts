@@ -1,25 +1,19 @@
-// The shape returned by GET /api/analyze/<username>/ — matches
-// build_profile_data() plus the generated ai_summary in developers/views.py.
-export interface ProfileData {
-  username: string;
-  full_name: string;
-  bio: string;
-  tech_stack: string[];
-  profile_image: string;
-  account_age: string;
+export interface SummaryResult {
+  summary: string;
+  technologies: string[];
 }
 
-// The two things this extension can produce, stored in one place so the
-// PDF button can export either without caring which one it is.
-export interface AnalysisResult {
-  type: "summary" | "match";
-  content: string;
-  score?: number; // job matches only, 0 to 100
+export interface MatchResult {
+  score: number; // 0 to 100
+  explanation: string;
+  found: string[];
+  notFound: string[];
 }
 
-// The single source of truth for what the popup is currently doing.
-// Using one status instead of separate booleans (isLoading, hasError, hasResult)
-// makes invalid combinations (loading AND error at once) impossible to represent.
-export type Status = "idle" | "loading" | "error" | "success";
+export type View = "summary" | "match";
 
-export type View = "home" | "match" | "summary";
+/** Where one request stands. A single status rules out "loading and failed at once". */
+export type Request<T> =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "done"; result: T };

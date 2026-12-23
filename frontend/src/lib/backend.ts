@@ -1,27 +1,6 @@
-import type { ProfileData } from "../types";
+import type { MatchResult, SummaryResult } from "../types";
 import { API_URL } from "./config";
 import { authenticatedFetch } from "./auth";
-
-// Reads the username straight off the current tab's URL — no content
-// script needed, since your backend fetches from the real GitHub API
-// by username rather than scraping the rendered page.
-async function getActiveTab(): Promise<chrome.tabs.Tab> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab) throw new Error("No active tab found");
-  return tab;
-}
-
-export async function isOnGitHubProfile(): Promise<boolean> {
-  const tab = await getActiveTab();
-  return /^https:\/\/github\.com\/[^/]+\/?$/.test(tab.url ?? "");
-}
-
-export async function getUsernameFromTab(): Promise<string> {
-  const tab = await getActiveTab();
-  const match = (tab.url ?? "").match(/^https:\/\/github\.com\/([^/]+)\/?$/);
-  if (!match) throw new Error("Not on a GitHub profile page");
-  return match[1];
-}
 
 // Reads the Retry-After header a 429 response sends (see
 // common/ratelimit.py) and turns it into a friendly, specific message
@@ -42,34 +21,18 @@ async function throwForBadResponse(res: Response, action: string): Promise<never
   throw new Error(typeof body?.error === "string" ? body.error : `${action} failed (${res.status})`);
 }
 
-// GET /api/analyze/<username>/ — returns profile data AND the AI summary
-// in one response, since your Django view generates both server-side.
-export async function analyzeProfile(
-  username: string
-): Promise<{ profile: ProfileData; summary: string }> {
+// GET /api/analyze/<username>/ — the backend returns the profile and its AI
+// summary in one response.
+export async function analyzeProfile(username: string): Promise<SummaryResult> {
   const res = await authenticatedFetch(`${API_URL}/analyze/${encodeURIComponent(username)}/`);
   if (!res.ok) await throwForBadResponse(res, "Analyze request");
   const data = await res.json();
-
-  const profile: ProfileData = {
-    username: data.username,
-    full_name: data.full_name,
-    bio: data.bio,
-    tech_stack: data.tech_stack ?? [],
-    profile_image: data.profile_image,
-    account_age: data.account_age,
-  };
-
-  return { profile, summary: data.ai_summary as string };
+  return { summary: data.ai_summary, technologies: [...new Set<string>(data.tech_stack ?? [])] };
 }
 
-// POST /api/match/<username>/ — the view expects { "requirements": "..." }
-// and returns { username, job_match, score }. The backend checks that the
-// score is a whole number from 0 to 100.
-export async function matchJob(
-  username: string,
-  jobDescription: string
-): Promise<{ explanation: string; score: number }> {
+// POST /api/match/<username>/ — the backend checks that the score is a whole
+// number from 0 to 100 and that both lists contain only text.
+export async function matchJob(username: string, jobDescription: string): Promise<MatchResult> {
   const res = await authenticatedFetch(`${API_URL}/match/${encodeURIComponent(username)}/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -77,5 +40,10 @@ export async function matchJob(
   });
   if (!res.ok) await throwForBadResponse(res, "Match request");
   const data = await res.json();
-  return { explanation: data.job_match as string, score: data.score as number };
+  return {
+    score: data.score,
+    explanation: data.job_match,
+    found: data.found,
+    notFound: data.not_found,
+  };
 }

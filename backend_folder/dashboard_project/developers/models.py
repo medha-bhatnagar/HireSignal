@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 class Profile(models.Model):
     profile_image = models.URLField(blank=True)
@@ -10,6 +11,8 @@ class Profile(models.Model):
     tech_stack = models.JSONField(default=list, blank=True)
     ai_summary = models.TextField(blank=True)
     job_match = models.TextField(blank=True)
+    # When the summary was made. Old ones are remade (see PROFILE_MAX_AGE).
+    updated_at = models.DateTimeField(default=timezone.now)
     #latest_repos
     
 class MetricData(models.Model):

@@ -1,23 +1,14 @@
 /**
- * Why this file exists, and why the OAuth call can't just live in the popup:
+ * Opens the side panel, and handles GitHub sign-in.
  *
- * Manifest V3's toolbar popup (index.html/App.tsx) is torn down -- its JS
- * context destroyed, not just hidden -- the moment it loses focus. Calling
- * chrome.identity.launchWebAuthFlow() opens GitHub's real login page in a
- * separate window; the instant the user clicks into that window to type
- * their password, the extension popup loses focus and Chrome kills it,
- * silently aborting whatever promise was in flight. The user would see the
- * GitHub login window, log in, and then... nothing -- the popup that was
- * supposed to receive the result is already gone.
- *
- * A service worker doesn't have this problem: it keeps running independent
- * of whether any popup is open. So the OAuth flow lives here, and the popup
- * (see lib/auth.ts's signInWithGithub) just sends a message and waits. Even
- * if the popup itself gets closed mid-flow, this code keeps running,
- * finishes storing the tokens, and the next time the user opens the popup
- * it just reads the signed-in state from chrome.storage.local as normal.
+ * Sign-in runs here because this code keeps going even if the panel is closed
+ * while GitHub's window is open. The panel (see lib/auth.ts) sends a message and
+ * waits, and chrome.storage tells it when the sign-in has been saved.
  */
 import { BACKEND_URL, GITHUB_CLIENT_ID } from "./lib/config";
+
+// Clicking the toolbar icon opens and closes the panel.
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === "SIGN_IN_WITH_GITHUB") {

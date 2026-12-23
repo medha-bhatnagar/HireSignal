@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HireSignal privacy policy</title>
+    <style>
+      body { max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.6 system-ui, sans-serif; color: #1c130f; background: #fff; }
+      h1 { color: #9b3922; } h2 { font-size: 1.1rem; margin-top: 2rem; } a { color: #9b3922; }
+    </style>
+  </head>
+  <body>
+    <h1>Privacy policy</h1>
+    <p>Last updated December 22, 2026.</p>
+    <p>HireSignal summarizes public GitHub profiles and compares them with job descriptions. It's a student project by Medha Bhatnagar.</p>
+
+    <h2>What it reads</h2>
+    <p>While its panel is open, the extension reads the address of the GitHub page in your current tab to find the profile name. It doesn't record your browsing. Nothing is sent until you ask for a summary or a job match.</p>
+
+    <h2>What it sends and saves</h2>
+    <ul>
+      <li><strong>GitHub profiles:</strong> the server reads public information from GitHub, such as the name, bio, profile README, repositories, languages and dependency files. It saves the name, bio, README, technologies and AI summary. Summaries are remade after 30 days.</li>
+      <li><strong>Job descriptions:</strong> the text you paste and the result are saved, so the same request doesn't run twice. Don't paste confidential text.</li>
+      <li><strong>AI:</strong> profile information and job descriptions are sent to Groq, which runs the AI model.</li>
+      <li><strong>Limits:</strong> to prevent overuse, the server saves a random ID for your copy of the extension, your IP address and how many requests you made.</li>
+      <li><strong>GitHub sign-in (optional):</strong> the server saves your GitHub ID, username, picture address, an encrypted GitHub access token and which profiles you looked up. Your browser keeps your sign-in.</li>
+    </ul>
+    <p>The server runs on Vercel and its database on Supabase. HireSignal doesn't sell data, show ads or use your data for anything else.</p>
+
+    <h2>About the results</h2>
+    <p>Summaries and scores are AI estimates based only on public activity. They can be wrong, and a missing skill doesn't mean the person lacks it. They shouldn't be used as a hiring decision.</p>
+
+    <h2>Removing information</h2>
+    <p>To have your profile removed and not analyzed again, or to delete your HireSignal account, <a href="https://github.com/medha-bhatnagar/HireSignal/issues">open an issue on GitHub</a>. Issues are public, so include only your GitHub username. Uninstalling the extension deletes what it saved in your browser.</p>
+  </body>
+</html>

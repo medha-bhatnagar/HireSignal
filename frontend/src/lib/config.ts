@@ -1,8 +1,7 @@
-// Point this at wherever your Django server runs. During development
-// that's the manage.py runserver default; change it once you deploy.
-// Shared by lib/backend.ts, lib/auth.ts, and background.ts so it only
-// needs to change in one place.
-export const BACKEND_URL = "http://127.0.0.1:8000";
+// Filled in when the extension is built (see vite.config.ts): your own computer
+// for "npm run build", or the address in live-server.json for "npm run build:live".
+declare const __BACKEND_URL__: string;
+export const BACKEND_URL = __BACKEND_URL__;
 export const API_URL = `${BACKEND_URL}/api`;
 
 // The GitHub OAuth App's client id -- public, safe to ship inside the

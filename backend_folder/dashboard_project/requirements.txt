@@ -1,8 +1,9 @@
-django
-djangorestframework
-djangorestframework-simplejwt
-cryptography
-httpx
-groq
-python-dotenv
- 
+Django~=6.1.4
+djangorestframework~=3.18.3
+djangorestframework-simplejwt~=5.5.1
+cryptography~=51.0
+httpx~=0.29.0
+groq~=1.7
+python-dotenv~=1.2
+dj-database-url~=3.2
+psycopg[binary]~=3.3

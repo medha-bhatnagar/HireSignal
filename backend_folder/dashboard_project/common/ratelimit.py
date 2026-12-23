@@ -42,11 +42,8 @@ def _limits_for(request):
     if user is not None and getattr(user, "is_authenticated", False):
         return [(f"user:{user.id}", settings.RATE_LIMIT_AUTHENTICATED_PER_HOUR)]
 
-    # Behind a proxy, REMOTE_ADDR is the proxy's address. Set that up before
-    # deploying, or every anonymous caller will share one limit.
-    limits = [
-        (f"ip:{request.META.get('REMOTE_ADDR', 'unknown')}", settings.RATE_LIMIT_ANONYMOUS_PER_IP_PER_HOUR)
-    ]
+    ip = request.META.get(settings.CLIENT_IP_META_KEY) or "unknown"
+    limits = [(f"ip:{ip}", settings.RATE_LIMIT_ANONYMOUS_PER_IP_PER_HOUR)]
     device_id = request.headers.get("X-Device-Id", "")[:64]
     if device_id:
         limits.append((f"anon:{device_id}", settings.RATE_LIMIT_ANONYMOUS_PER_HOUR))
@@ -80,6 +77,23 @@ def check_and_increment(request):
             entry.request_count += 1
             entry.save(update_fields=["request_count"])
         return True, 0
+
+
+class DailyLimitReached(Exception):
+    """Everyone together has used today's AI requests."""
+
+
+def reserve_ai_call():
+    """Count one AI request toward the limit that everyone shares, or refuse it."""
+    today = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    with transaction.atomic():
+        entry, _ = RateLimitEntry.objects.select_for_update().get_or_create(
+            key="ai:everyone", window_start=today, defaults={"request_count": 0}
+        )
+        if entry.request_count >= settings.DAILY_AI_LIMIT:
+            raise DailyLimitReached
+        entry.request_count += 1
+        entry.save(update_fields=["request_count"])
 
 
 def rate_limited(view_func):

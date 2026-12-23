@@ -70,3 +70,16 @@ class SearchHistory(models.Model):
 
     def __str__(self):
         return f"{self.user} -> {self.request_type}:{self.target_username}"
+
+
+class RemovedProfile(models.Model):
+    """
+    Someone who asked not to be analyzed. Added by the remove_profile command,
+    which also deletes what was saved about them.
+    """
+
+    username = models.CharField(max_length=255, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.username

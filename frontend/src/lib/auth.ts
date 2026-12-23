@@ -42,11 +42,8 @@ export async function signOut(): Promise<void> {
   ]);
 }
 
-// Kicks off the GitHub OAuth popup. The actual chrome.identity.launchWebAuthFlow
-// call lives in background.ts (a service worker), NOT here -- see the note
-// at the top of background.ts for why calling it directly from this popup
-// script would silently break. This just sends a message and waits for the
-// service worker's response, storing nothing itself.
+// Asks background.ts to run GitHub sign-in, and waits. It saves the result, so
+// this doesn't store anything.
 export function signInWithGithub(): Promise<AuthState> {
   return new Promise((resolve, reject) => {
     chrome.runtime.sendMessage({ type: "SIGN_IN_WITH_GITHUB" }, (response) => {

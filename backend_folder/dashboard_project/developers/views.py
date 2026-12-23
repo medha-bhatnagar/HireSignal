@@ -3,7 +3,9 @@ from functools import wraps
 
 import groq
 import httpx
+from django.conf import settings
 from django.http import JsonResponse
+from django.utils import timezone
 from asgiref.sync import sync_to_async
 from .models import Profile, MetricData, FileData
 from ai.generate import generate_summary, generate_job_match
@@ -11,8 +13,8 @@ import json
 from django.views.decorators.csrf import csrf_exempt
 
 from clients.decorators import optional_jwt
-from common.ratelimit import rate_limited
-from common.models import SearchHistory
+from common.ratelimit import DailyLimitReached, rate_limited
+from common.models import RemovedProfile, SearchHistory
 from cache.utils import get_or_set, make_cache_key
 from jobs.models import JobMatchResult
 
@@ -55,12 +57,20 @@ logger = logging.getLogger(__name__)
 MAX_JOB_DESCRIPTION_CHARS = 10_000
 
 
-def friendly_errors(view_func):
-    """Turns GitHub and AI failures into clear messages instead of a 500 page."""
+def profile_request(view_func):
+    """Skips removed profiles, and turns GitHub and AI failures into clear messages."""
     @wraps(view_func)
-    async def wrapper(request, *args, **kwargs):
+    async def wrapper(request, username, *args, **kwargs):
         try:
-            return await view_func(request, *args, **kwargs)
+            if await sync_to_async(RemovedProfile.objects.filter(username=username.lower()).exists)():
+                return JsonResponse({"error": "This profile isn't available in HireSignal."}, status=404)
+            return await view_func(request, username, *args, **kwargs)
+        except DailyLimitReached:
+            return JsonResponse(
+                {"error": "HireSignal has used all its free AI requests for today. Try again tomorrow."}, status=503
+            )
+        except groq.RateLimitError:
+            return JsonResponse({"error": "The AI is busy. Try again in a minute."}, status=503)
         except httpx.HTTPStatusError as error:
             if error.response.status_code == 404:
                 return JsonResponse({"error": "GitHub has no profile with that name."}, status=404)
@@ -104,11 +114,13 @@ async def build_profile_data(username, token=None):
 
 @optional_jwt
 @rate_limited
-@friendly_errors
+@profile_request
 async def analyze_profile(request, username):
 
     existing_profile = await sync_to_async(
-        Profile.objects.filter(username__iexact=username).first
+        Profile.objects.filter(
+            username__iexact=username, updated_at__gt=timezone.now() - settings.PROFILE_MAX_AGE
+        ).first
     )()
 
     if existing_profile and existing_profile.ai_summary:
@@ -144,6 +156,7 @@ async def analyze_profile(request, username):
             "account_age": data["account_age"],
             "tech_stack": data["tech_stack"],
             "ai_summary": summary,
+            "updated_at": timezone.now(),
         },
     )
 
@@ -163,7 +176,7 @@ async def analyze_profile(request, username):
 @csrf_exempt
 @optional_jwt
 @rate_limited
-@friendly_errors
+@profile_request
 async def match_job(request, username):
 
     if request.method != "POST":
@@ -196,8 +209,8 @@ async def match_job(request, username):
 
     # GitHub usernames ignore case, so "Medha" and "medha" share one result.
     username = username.lower()
-    # "v2" keeps results saved in the old text-only format from being reused.
-    job_hash = make_cache_key("v2", username, job_requirements)
+    # "v3" keeps results saved in older formats from being reused.
+    job_hash = make_cache_key("v3", username, job_requirements)
 
     # Hot cache (TTL'd, see cache/utils.py): avoids repeating the GitHub calls
     # and re-spending LLM tokens
@@ -235,4 +248,6 @@ async def match_job(request, username):
         "username": username,
         "job_match": match["explanation"],
         "score": match["score"],
+        "found": match["found"],
+        "not_found": match["not_found"],
     })
