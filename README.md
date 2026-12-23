@@ -2,14 +2,6 @@
 
 https://github.com/user-attachments/assets/6ea6f396-6ecc-4332-8c53-98ad34fd588b
 
-
-
-https://github.com/user-attachments/assets/d2005735-65d7-4abe-aa7d-9c5a96cd1c5f
-
-
-
-https://github.com/user-attachments/assets/6aee926e-cfa2-4ecb-9872-c5ab3991320a
-
 <div align="center">
 
 <img src="frontend/public/icons/icon128.png" width="88" alt="HireSignal icon" />
@@ -31,15 +23,6 @@ https://github.com/user-attachments/assets/6aee926e-cfa2-4ecb-9872-c5ab3991320a
 </div>
 
 ---
-
-## Demo
-
-<!-- NEW DEMO: drag your side-panel recording into this spot while editing the README on GitHub.
-     GitHub turns it into a link like https://github.com/user-attachments/assets/... that plays inline. -->
-
-**Earlier version (popup), summary and job match:**
-
-https://github.com/user-attachments/assets/136c03d0-3263-45e3-bee7-51ed94b54e34
 
 ## At a glance
 
