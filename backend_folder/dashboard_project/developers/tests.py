@@ -212,3 +212,91 @@ class AiReplyTests(TestCase):
         with self.assertRaises(DailyLimitReached):
             await generate_summary({})
         self.assertEqual(self.create.await_count, 2)
+
+
+def b64(text):
+    import base64
+    return base64.b64encode(text.encode()).decode()
+
+
+RECENT = timezone.now().isoformat().replace("+00:00", "Z")
+
+
+class GitHubDataTests(TestCase):
+    """build_profile_data against a stand-in for GitHub's API."""
+
+    def run_gather(self, routes, token=None):
+        import asyncio
+        from developers.gather import build_profile_data
+
+        self.calls = []
+
+        def handler(request):
+            path = request.url.path + (f"?{request.url.query.decode()}" if request.url.query else "")
+            self.calls.append(path)
+            answer = routes.get(path, (404, {}))
+            if isinstance(answer, Exception):
+                raise answer
+            if callable(answer):
+                answer = answer()
+            status, body = answer
+            return httpx.Response(status, json=body, headers={"x-ratelimit-remaining": "0"} if status == 403 else {})
+
+        return asyncio.run(build_profile_data("ada", token=token, transport=httpx.MockTransport(handler)))
+
+    def routes(self):
+        return {
+            "/users/ada": (200, {"login": "ada", "name": "Ada", "bio": "Hi", "created_at": "2020-01-01T00:00:00Z"}),
+            "/users/ada/repos?per_page=100&sort=pushed": (200, [
+                {"name": "mine", "fork": False, "pushed_at": RECENT},
+                {"name": "broken", "fork": False, "pushed_at": RECENT},
+                {"name": "forked", "fork": True, "pushed_at": RECENT},
+            ]),
+            "/repos/ada/mine/languages": (200, {"Python": 900, "TypeScript": 100}),
+            "/repos/ada/broken/languages": (451, {}),
+            "/repos/ada/forked/languages": (200, {"Zig": 99999}),
+            "/repos/ada/mine/contents/": (200, [{"name": "requirements.txt", "type": "file"}, {"name": "Dockerfile", "type": "file"}]),
+            "/repos/ada/mine/contents/requirements.txt": (200, {"content": b64("django\n")}),
+            "/repos/ada/broken/contents/": httpx.ReadTimeout("slow"),
+            "/repos/ada/ada/readme": (200, {"content": b64("# Hello")}),
+        }
+
+    def test_forks_are_left_out_and_a_failing_repo_is_skipped(self):
+        data = self.run_gather(self.routes())
+        self.assertEqual(data["tech_stack"], ["Python", "TypeScript", "Django", "Docker"])
+        self.assertEqual(data["profile_readme"], "# Hello")
+        self.assertFalse(any("forked" in call and "languages" not in call for call in self.calls))
+        self.assertNotIn("Zig", data["tech_stack"])
+
+    def test_a_slow_request_is_tried_once_more(self):
+        routes = self.routes()
+        attempts = []
+
+        def slow_once():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise httpx.ReadTimeout("slow")
+            return (200, {"Python": 5})
+
+        routes["/repos/ada/mine/languages"] = slow_once
+        data = self.run_gather(routes)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(data["tech_stack"][0], "Python")
+
+    def test_rate_limit_and_expired_sign_in_have_their_own_errors(self):
+        from developers.gather import GitHubRateLimited, GitHubSignInExpired
+
+        routes = self.routes()
+        routes["/repos/ada/mine/languages"] = (403, {"message": "API rate limit exceeded"})
+        with self.assertRaises(GitHubRateLimited):
+            self.run_gather(routes)
+        routes = self.routes()
+        routes["/users/ada"] = (401, {"message": "Bad credentials"})
+        with self.assertRaises(GitHubSignInExpired):
+            self.run_gather(routes, token="old-token")
+
+    def test_missing_profile_is_reported(self):
+        routes = self.routes()
+        routes["/users/ada"] = (404, {})
+        with self.assertRaises(httpx.HTTPStatusError):
+            self.run_gather(routes)

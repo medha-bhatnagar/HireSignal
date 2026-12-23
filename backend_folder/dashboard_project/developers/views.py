@@ -9,6 +9,7 @@ from django.utils import timezone
 from asgiref.sync import sync_to_async
 from .models import Profile, MetricData, FileData
 from ai.generate import generate_summary, generate_job_match
+from .gather import GitHubRateLimited, GitHubSignInExpired, build_profile_data
 import json
 from django.views.decorators.csrf import csrf_exempt
 
@@ -69,6 +70,14 @@ def profile_request(view_func):
             return JsonResponse(
                 {"error": "HireSignal has used all its free AI requests for today. Try again tomorrow."}, status=503
             )
+        except GitHubRateLimited:
+            return JsonResponse(
+                {"error": "GitHub has paused requests from HireSignal for a bit. Try again in a few minutes."}, status=503
+            )
+        except GitHubSignInExpired:
+            return JsonResponse(
+                {"error": "Your GitHub sign-in has expired. Sign out of HireSignal and sign in again."}, status=403
+            )
         except groq.RateLimitError:
             return JsonResponse({"error": "The AI is busy. Try again in a minute."}, status=503)
         except httpx.HTTPStatusError as error:
@@ -77,39 +86,13 @@ def profile_request(view_func):
             logger.warning("GitHub returned %s", error.response.status_code)
         except httpx.HTTPError as error:
             logger.warning("Couldn't reach GitHub: %s", type(error).__name__)
+            return JsonResponse({"error": "GitHub is taking too long to answer. Try again in a minute."}, status=504)
         except (groq.APIError, ValueError) as error:
             logger.warning("AI request failed: %s", type(error).__name__)
             return JsonResponse({"error": "The AI couldn't finish that. Try again in a minute."}, status=502)
         return JsonResponse({"error": "GitHub isn't answering right now. Try again in a few minutes."}, status=502)
 
     return wrapper
-
-
-async def build_profile_data(username, token=None):
-    # token: the requesting user's personal GitHub access token, if they're
-    # logged in (set by clients.decorators.optional_jwt as
-    # request.github_token). Threaded through every GitHub call below so an
-    # authenticated user's lookups draw from their own 5,000/hr GitHub quota
-    # instead of the shared fallback token in developers/services.py.
-    bio = await get_bio(username, token=token) or ""
-    name = await display_name(username, token=token) or ""
-    pic = await profile_pic(username, token=token) or ""
-    languages = await top_languages(username, token=token)
-    stack = await detect_tech_stack(username, token=token)
-    tech_stack = [lang["language"] for lang in languages if lang["language"]] + stack
-    account_age = await account_creation(username, token=token)
-    profile_text_readme = (await profile_readme(username, token=token) or "")[:4000]
-    resolved_username = await display_username(username, token=token)
-
-    return {
-        "profile_image": pic,
-        "full_name": name,
-        "username": resolved_username,
-        "profile_readme": profile_text_readme,
-        "bio": bio,
-        "account_age": account_age,
-        "tech_stack": tech_stack,
-    }
 
 
 @optional_jwt
