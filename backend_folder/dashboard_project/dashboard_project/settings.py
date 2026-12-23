@@ -122,7 +122,7 @@ WSGI_APPLICATION = "dashboard_project.wsgi.application"
 if os.environ.get("DATABASE_URL"):
     DATABASES = {"default": dj_database_url.parse(os.environ["DATABASE_URL"])}
     _db = DATABASES["default"]
-    # Supabase shares connections between requests, which rules out prepared
+    # Neon shares connections between requests, which rules out prepared
     # statements and server-side cursors.
     _db["DISABLE_SERVER_SIDE_CURSORS"] = True
     _db.setdefault("OPTIONS", {})["prepare_threshold"] = None
